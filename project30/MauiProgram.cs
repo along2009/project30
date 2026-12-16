@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using project30.Services;
 
 namespace project30
 {
@@ -18,6 +19,9 @@ namespace project30
 #if DEBUG
     		builder.Logging.AddDebug();
 #endif
+
+            builder.Services.AddSingleton<IDatabaseService, DatabaseService>();
+            builder.Services.AddSingleton<SessionService>();
 
             return builder.Build();
         }

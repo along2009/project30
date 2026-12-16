@@ -1,44 +1,48 @@
-﻿using project30.Models;
-using SQLite;
+﻿using SQLite;
 using SQLiteNetExtensionsAsync.Extensions;
+using project30.Models;
+using project30.Models.DTOs;
 
 namespace project30.Services;
 
-public class CategoryCount
+public class DatabaseService : IDatabaseService
 {
-    public string Category { get; set; } = string.Empty;
-    public int Total { get; set; }
-}
+    private SQLiteAsyncConnection? _database;
+    private readonly string _dbPath;
 
-public class DatabaseService
-{
-    private SQLiteAsyncConnection? _db;
-
-    private async Task InitAsync()
+    public DatabaseService()
     {
-        if (_db is not null)
+        _dbPath = Constants.DatabasePath;
+    }
+
+    public DatabaseService(string dbPath)
+    {
+        _dbPath = dbPath;
+    }
+
+    private async Task InitDBAsync()
+    {
+        if (_database != null)
             return;
 
-        string dbPath = Path.Combine(FileSystem.AppDataDirectory, "project30.db3");
-        _db = new SQLiteAsyncConnection(dbPath);
+        _database = new SQLiteAsyncConnection(_dbPath, Constants.Flags);
 
-        await _db.CreateTableAsync<User>();
-        await _db.CreateTableAsync<UserProfile>();
-        await _db.CreateTableAsync<Workout>();
-        await _db.CreateTableAsync<WorkoutLog>();
+        await _database.CreateTableAsync<User>();
+        await _database.CreateTableAsync<UserProfile>();
+        await _database.CreateTableAsync<Workout>();
+        await _database.CreateTableAsync<WorkoutLog>();
 
         await SeedInitialDataAsync();
     }
 
     private async Task SeedInitialDataAsync()
     {
-        if (_db is null) return;
+        if (_database is null) return;
 
-        // משתמש מנהל ברירת מחדל לבדיקות
-        var admin = await _db.Table<User>().FirstOrDefaultAsync(u => u.Email == "admin@fit.co.il");
+        var admin = await _database.Table<User>().FirstOrDefaultAsync(u => u.Email == "admin@fit.co.il");
         if (admin is null)
         {
-            await _db.InsertAsync(new User
+            await _database.InsertAsync(new User
             {
                 FullName = "מנהל מערכת",
                 Email = "admin@fit.co.il",
@@ -48,10 +52,9 @@ public class DatabaseService
             });
         }
 
-        // אימונים ראשוניים אם הטבלה ריקה
-        if (await _db.Table<Workout>().CountAsync() == 0)
+        if (await _database.Table<Workout>().CountAsync() == 0)
         {
-            await _db.InsertAllAsync(new List<Workout>
+            await _database.InsertAllAsync(new List<Workout>
             {
                 new() { Title = "ריצת 2000 מטר בקצב גיבוש", Category = "ריצה", Difficulty = "גבוה", DayOfWeek = "ראשון", Description = "חימום 10 דקות + ריצת 2000 מטר מדידת זמן" },
                 new() { Title = "ספרינטים בדיונה (11x30)", Category = "סיבולת", Difficulty = "גבוה", DayOfWeek = "שלישי", Description = "11 ספרינטים של 30 מטר בדיונה עם 45 שניות מנוחה" },
@@ -60,82 +63,97 @@ public class DatabaseService
         }
     }
 
-    // --- ניהול משתמשים (Auth & Admin CRUD) ---
+    // --- משתמשים (Auth & Admin) ---
     public async Task<bool> RegisterUserAsync(User user)
     {
-        await InitAsync();
-        var existing = await _db!.Table<User>().FirstOrDefaultAsync(u => u.Email == user.Email);
+        await InitDBAsync();
+        var existing = await _database!.Table<User>().FirstOrDefaultAsync(u => u.Email == user.Email);
         if (existing is not null) return false;
 
-        await _db.InsertAsync(user);
+        await _database.InsertAsync(user);
         return true;
     }
 
     public async Task<User?> LoginAsync(string email, string password)
     {
-        await InitAsync();
-        return await _db!.Table<User>()
+        await InitDBAsync();
+        return await _database!.Table<User>()
             .FirstOrDefaultAsync(u => u.Email == email && u.Password == password && !u.IsBlocked);
     }
 
     public async Task<User?> GetUserWithDetailsAsync(int userId)
     {
-        await InitAsync();
-        return await _db!.GetWithChildrenAsync<User>(userId, recursive: true);
+        await InitDBAsync();
+        try
+        {
+            return await _database!.GetWithChildrenAsync<User>(userId, recursive: true);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     public async Task<int> UpdateUserAsync(User user)
     {
-        await InitAsync();
-        return await _db!.UpdateAsync(user);
+        await InitDBAsync();
+        return await _database!.UpdateAsync(user);
     }
 
     public async Task<List<User>> GetAllUsersAsync()
     {
-        await InitAsync();
-        return await _db!.Table<User>().ToListAsync();
+        await InitDBAsync();
+        return await _database!.Table<User>().OrderBy(u => u.FullName).ToListAsync();
     }
 
-    // --- פרופיל מדדי כושר (Profile CRUD) ---
+    // --- פרופיל מדדי כושר ---
     public async Task<UserProfile?> GetProfileByUserIdAsync(int userId)
     {
-        await InitAsync();
-        return await _db!.Table<UserProfile>().FirstOrDefaultAsync(p => p.UserId == userId);
+        await InitDBAsync();
+        return await _database!.Table<UserProfile>().FirstOrDefaultAsync(p => p.UserId == userId);
     }
 
     public async Task SaveOrUpdateProfileAsync(UserProfile profile)
     {
-        await InitAsync();
+        await InitDBAsync();
         profile.LastUpdated = DateTime.Now;
-        if (profile.Id == 0)
-            await _db!.InsertAsync(profile);
+        if (profile.Id != 0)
+            await _database!.UpdateAsync(profile);
         else
-            await _db!.UpdateAsync(profile);
+            await _database!.InsertAsync(profile);
     }
 
-    // --- אימונים והיסטוריה (Workouts CRUD + Extensions) ---
+    // --- אימונים והיסטוריה ---
     public async Task<List<Workout>> GetWorkoutsAsync()
     {
-        await InitAsync();
-        return await _db!.Table<Workout>().ToListAsync();
+        await InitDBAsync();
+        return await _database!.Table<Workout>().OrderBy(w => w.DayOfWeek).ToListAsync();
     }
 
-    public async Task<int> AddWorkoutAsync(Workout workout)
+    public async Task<int> SaveWorkoutAsync(Workout workout)
     {
-        await InitAsync();
-        return await _db!.InsertAsync(workout);
+        await InitDBAsync();
+        if (workout.Id != 0)
+            return await _database!.UpdateAsync(workout);
+        else
+            return await _database!.InsertAsync(workout);
     }
 
     public async Task<int> DeleteWorkoutAsync(Workout workout)
     {
-        await InitAsync();
-        return await _db!.DeleteAsync(workout);
+        await InitDBAsync();
+        var logs = await _database!.Table<WorkoutLog>().Where(l => l.WorkoutId == workout.Id).ToListAsync();
+        foreach (var log in logs)
+        {
+            await _database.DeleteAsync(log);
+        }
+        return await _database.DeleteAsync(workout);
     }
 
     public async Task MarkWorkoutDoneAsync(int userId, int workoutId)
     {
-        await InitAsync();
-        await _db!.InsertAsync(new WorkoutLog
+        await InitDBAsync();
+        await _database!.InsertAsync(new WorkoutLog
         {
             UserId = userId,
             WorkoutId = workoutId,
@@ -146,29 +164,47 @@ public class DatabaseService
 
     public async Task<List<WorkoutLog>> GetUserLogsWithWorkoutsAsync(int userId)
     {
-        await InitAsync();
-        return await _db!.GetAllWithChildrenAsync<WorkoutLog>(l => l.UserId == userId);
+        await InitDBAsync();
+        return await _database!.GetAllWithChildrenAsync<WorkoutLog>(l => l.UserId == userId);
     }
 
-    // --- שאילתות אגריגציה (COUNT / AVG / GROUP BY) ---
+    // --- שאילתות מתקדמות ואגריגציות (JOIN, GROUP BY, COUNT, AVG) ---
+    public async Task<List<WorkoutHistoryItem>> GetUserHistorySummaryAsync(int userId)
+    {
+        await InitDBAsync();
+        string query = @"
+            SELECT
+                l.Id AS LogId,
+                w.Title AS WorkoutTitle,
+                w.Category AS Category,
+                l.CompletedDate AS CompletedDate,
+                l.IsDone AS IsDone
+            FROM WorkoutLog l
+            INNER JOIN Workout w ON l.WorkoutId = w.Id
+            WHERE l.UserId = ?
+            ORDER BY l.CompletedDate DESC;";
+
+        return await _database!.QueryAsync<WorkoutHistoryItem>(query, userId);
+    }
+
     public async Task<int> GetCompletedWorkoutsCountAsync(int userId)
     {
-        await InitAsync();
-        return await _db!.ExecuteScalarAsync<int>(
+        await InitDBAsync();
+        return await _database!.ExecuteScalarAsync<int>(
             "SELECT COUNT(*) FROM WorkoutLog WHERE UserId = ? AND IsDone = 1", userId);
     }
 
     public async Task<double> GetAverageRun2000Async()
     {
-        await InitAsync();
-        return await _db!.ExecuteScalarAsync<double>(
+        await InitDBAsync();
+        return await _database!.ExecuteScalarAsync<double>(
             "SELECT IFNULL(AVG(Run2000Seconds), 0) FROM UserProfile");
     }
 
     public async Task<List<CategoryCount>> GetWorkoutsCountByCategoryAsync()
     {
-        await InitAsync();
-        return await _db!.QueryAsync<CategoryCount>(
+        await InitDBAsync();
+        return await _database!.QueryAsync<CategoryCount>(
             "SELECT Category, COUNT(*) AS Total FROM Workout GROUP BY Category");
     }
 }

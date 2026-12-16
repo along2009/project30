@@ -1,11 +1,14 @@
 ﻿<Application xmlns:local="clr-namespace:project30"
-             x:Class="project30.App">
+             x:Class="project30.App" 
+    xmlns:conv="clr-namespace:project30.Converters"
+             >
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Resources/Styles/Colors.xaml" />
                 <ResourceDictionary Source="Resources/Styles/Styles.xaml" />
             </ResourceDictionary.MergedDictionaries>
+            <conv:BoolToStatusConverter x:Key="BoolToStatusConverter" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>
